@@ -333,11 +333,12 @@ unsigned int psx_pgxp_nclip;
 bool psx_pgxp_gl_line_expansion;
 
 static bool state_lifetime;
+static bool state_pgxp_restoring;
 
 static void apply_pgxp_settings(void)
 {
-   PGXP_SetModes(psx_pgxp_mode | psx_pgxp_vertex_caching |
-         psx_pgxp_texture_correction | psx_pgxp_nclip);
+   PGXP_SetModes(psx_pgxp_mode ? psx_pgxp_mode | psx_pgxp_vertex_caching |
+         psx_pgxp_texture_correction | psx_pgxp_nclip : PGXP_MODE_NONE);
    PGXP_StateEnable(state_lifetime && PGXP_GetModes());
 }
 
@@ -4006,7 +4007,14 @@ int StateAction(StateMem *sm, int load, int data_only)
    };
 
 
-   int ret = MDFNSS_StateAction(sm, load, data_only, StateRegs, "MAIN");
+   int ret;
+
+   /* Ordinary states lack shadows. Retire the old timeline after accepting
+    * the header. A validated managed state restores its own shadows. */
+   if (load && PGXP_GetModes() && !state_pgxp_restoring)
+      PGXP_Init();
+
+   ret = MDFNSS_StateAction(sm, load, data_only, StateRegs, "MAIN");
 
    /* Call SetDisc() BEFORE we load CDC state, since SetDisc() has emulation side effects.
     * We might want to clean this up in the future. */
@@ -7815,7 +7823,9 @@ bool retro_unserialize(const void *data, size_t size)
 
    FastSaveStates = UsingFastSavestates();
    FrontIO_SetStateLoadMarksMemcardsDirty(!state_same_instance());
+   state_pgxp_restoring = pgxp;
    okay           = MDFNSS_LoadSM(&st, 0, 0);
+   state_pgxp_restoring = false;
    FrontIO_SetStateLoadMarksMemcardsDirty(true);
    FastSaveStates = false;
    GPU_SetStateSnapshot(false, 0, 0);
