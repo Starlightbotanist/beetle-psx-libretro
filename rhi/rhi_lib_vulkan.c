@@ -6254,7 +6254,6 @@ static bool owned_u32_empty(const struct OwnedU32Buf *b) { return b->n == 0; }
 
          OpaqueQueue queue;
          unsigned primitive_index;
-         bool render_pass_is_feedback;
          float last_uv_scale_x, last_uv_scale_y;
 
 
@@ -6405,6 +6404,8 @@ static bool owned_u32_empty(const struct OwnedU32Buf *b) { return b->n == 0; }
          PrimitiveInfoVec *scissors,
          bool textured);
    static void renderer_render_opaque_primitives(Renderer *self);
+   static bool renderer_semi_trans_needs_feedback(const Renderer *self,
+         const SemiTransparentState *state);
    static void renderer_render_semi_transparent_primitives(Renderer *self);
    static void renderer_semi_transparent_set_state(Renderer *self,
          const SemiTransparentState *state);
@@ -7068,7 +7069,6 @@ static void renderer_init(Renderer *self,
    self->polygon_2d_filter_exclude = FilterExcludeNone;
    self->texture_tracking_enabled = false;
    self->primitive_index = 0;
-   self->render_pass_is_feedback = false;
    self->quad.data = NULL;
    self->upscaler = psx_upscaler_new();
 
@@ -10968,10 +10968,6 @@ static void renderer_draw_triangle(Renderer *self, const Vertex *vertices)
          SemiTransparentStateVec_push(&self->queue.semi_transparent_state, &_sts);
       }
 
-      /* We've hit the dragon path, we'll need programmable blending for this
-       * render pass. self->render_pass_is_feedback enables self dependency in
-       * renderpass which is necessary for barriers between draws. */
-      self->render_pass_is_feedback = true;
    }
    }
    }
@@ -11055,8 +11051,6 @@ static void renderer_draw_quad(Renderer *self, const Vertex *vertices, bool poly
       state.triangle_index = triangle + 1;
       SemiTransparentStateVec_push(&self->queue.semi_transparent_state, &state);
 
-      /* We've hit the dragon path, we'll need programmable blending for this render pass. */
-      self->render_pass_is_feedback = true;
       }
    }
    }
@@ -11285,6 +11279,21 @@ static bool renderer_upload_queued_vertices(Renderer *self)
 static void renderer_flush_render_pass(Renderer *self, const TTRect *rect)
 {
    RenderPassInfo_Subpass subpasses[2];
+   bool needs_feedback = false;
+   unsigned i;
+
+   /* HDR multipass can change while draws are queued. Use the same policy
+    * as the blend setup for the draws in this pass. */
+   for (i = 0; i < SemiTransparentStateVec_size(&self->queue.semi_transparent_state); i++)
+   {
+      if (renderer_semi_trans_needs_feedback(self,
+            SemiTransparentStateVec_at(&self->queue.semi_transparent_state, i)))
+      {
+         needs_feedback = true;
+         break;
+      }
+   }
+
    renderer_ensure_command_buffer(self);
    renderer_snapshot_scaled_texture_reads(self);
 
@@ -11308,12 +11317,12 @@ static void renderer_flush_render_pass(Renderer *self, const TTRect *rect)
    subpasses[0].num_color_attachments = 1;
    subpasses[0].color_attachments[0] = 0;
    subpasses[1] = subpasses[0];
-   info.num_subpasses = self->render_pass_is_feedback ? 2 : 1;
+   info.num_subpasses = needs_feedback ? 2 : 1;
    info.subpasses = subpasses;
 
    { const ClearCandidate *clear_candidate = renderer_find_clear_candidate(self, rect);
 
-   if (self->render_pass_is_feedback)
+   if (needs_feedback)
    {
       subpasses[1].num_input_attachments = 1;
       subpasses[1].input_attachments[0] = 0;
@@ -11366,7 +11375,7 @@ static void renderer_flush_render_pass(Renderer *self, const TTRect *rect)
       renderer_render_opaque_texture_primitives(self);
       renderer_render_semi_transparent_opaque_texture_primitives(self);
    }
-   if (self->render_pass_is_feedback)
+   if (needs_feedback)
       commandbuffer_next_subpass(cbh_get(&self->cmd));
    if (staged)
       renderer_render_semi_transparent_primitives(self);
@@ -11780,8 +11789,8 @@ static void renderer_render_semi_transparent_primitives(Renderer *self){
 
    renderer_semi_transparent_set_state(self, &last_state);
 
-   /* These pixels are blended, so we have to render them in-order.
-    * Batch up as long as we can. */
+   /* Blend in guest order. State setup inserts a pixel barrier before each
+    * input-attachment read. Fixed-function blends use attachment ordering. */
    { for (i = 1; i < prims; i++) {
       /* Preserve per-primitive boundaries for feedback reads and native-
        * colour draws; later primitives may overlap earlier ones. */
@@ -11790,17 +11799,6 @@ static void renderer_render_semi_transparent_primitives(Renderer *self){
       {
          unsigned to_draw = i - last_draw_offset;
          commandbuffer_set_specialization_constant_mask(cbh_get(&self->cmd), -1);
-
-         {
-            VkMemoryBarrier barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            barrier.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
-            vkCmdPipelineBarrier(commandbuffer_get_command_buffer(cbh_get(&self->cmd)),
-               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-               VK_DEPENDENCY_BY_REGION_BIT,
-               1, &barrier, 0, NULL, 0, NULL);
-         }
 
          if (renderer_semi_trans_batch_wants_sub_floor(self, &last_state))
             renderer_emit_sub_ceiling(self, &last_state, last_draw_offset, to_draw);
@@ -12548,7 +12546,6 @@ static void renderer_reset_queue(Renderer *self)
    ClearCandidateVec_clear(&self->queue.clear_candidates);
    Rect2DVec_clear(&self->queue.scaled_texture_reads);
    self->primitive_index = 0;
-   self->render_pass_is_feedback = false;
 
    renderer_reset_scissor_queue(self);
 
