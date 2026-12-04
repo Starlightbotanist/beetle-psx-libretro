@@ -18312,7 +18312,8 @@ static void fixup_src_stage(VkPipelineStageFlags *src_stages, bool fixup)
     * SPSC queue and pipelines come back through a plain one: nothing locks
     * and neither side waits on the other. */
 #define PIPELINE_LIST_FILE_MAGIC   "BPSXVKL1"
-#define PIPELINE_LIST_FILE_VERSION 1u
+/* Version 2 keys include attachment sample counts. */
+#define PIPELINE_LIST_FILE_VERSION 2u
 #define PIPELINE_LIST_FILE_HEADER  32u
 #define PIPELINE_LIST_MAX          4096u
 #define PIPELINE_LIST_PASSES_MAX   256u
@@ -21871,25 +21872,36 @@ static void image_resource_holder_fini(struct ImageResourceHolder *self)
       Hash hash;
       Hasher h; hasher_init(&h);
       { VkFormat depth_stencil;
+      uint32_t depth_samples = 0;
       uint32_t lazy = 0;
       uint32_t optimal = 0;
 
+      /* Both cache keys must distinguish attachments with different samples. */
       { unsigned i; for (i = 0; i < info->num_color_attachments; i++) {
+         const Image *image;
+         const ImageCreateInfo *create_info;
          VK_ASSERT(info->color_attachments[i]);
+         image = imageview_get_image(info->color_attachments[i]);
+         create_info = image_get_create_info(image);
          formats[i] = imageview_get_format(info->color_attachments[i]);
-         if (image_get_create_info(imageview_get_image(info->color_attachments[i]))->domain == ImageDomain_Transient)
+         hasher_u32(&h, create_info->samples);
+         if (create_info->domain == ImageDomain_Transient)
             lazy |= 1u << i;
-         if (image_get_layout_type(imageview_get_image(info->color_attachments[i])) == Layout_Optimal)
+         if (image_get_layout_type(image) == Layout_Optimal)
             optimal |= 1u << i;
       } }
 
       if (info->depth_stencil)
       {
-         if (image_get_create_info(imageview_get_image(info->depth_stencil))->domain == ImageDomain_Transient)
+         const Image *image = imageview_get_image(info->depth_stencil);
+         const ImageCreateInfo *create_info = image_get_create_info(image);
+         depth_samples = create_info->samples;
+         if (create_info->domain == ImageDomain_Transient)
             lazy |= 1u << info->num_color_attachments;
-         if (image_get_layout_type(imageview_get_image(info->depth_stencil)) == Layout_Optimal)
+         if (image_get_layout_type(image) == Layout_Optimal)
             optimal |= 1u << info->num_color_attachments;
       }
+      hasher_u32(&h, depth_samples);
 
       hasher_u32(&h, info->num_subpasses);
       { unsigned i; for (i = 0; i < info->num_subpasses; i++) {
