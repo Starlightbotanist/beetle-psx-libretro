@@ -7,11 +7,10 @@
 # so it builds its pipelines on the frame's thread and writes the
 # pipeline list. The driver's cache blob is then deleted, as a driver
 # update makes it useless, and a second run must build none on the
-# frame's thread: the list and the warm-up thread give it every one. Both
-# runs must hand back the same frames. The runs leave the warm-up thread
-# the time a frontend leaves between loading content and running it
-# (VKHOST_LOAD_PAUSE_MS): this content draws from its first frame, and
-# lavapipe takes tens of milliseconds a pipeline.
+# frame's thread: the list and the warm-up thread give it every one, before
+# the first frame, though this content draws from that frame on and the
+# run leaves no time between loading content and running it. Both runs
+# must hand back the same frames.
 #
 # A second session in the same process (the content unloaded and loaded
 # again, as a statically linked frontend does) makes the device again,
@@ -49,7 +48,7 @@ run()
    # $1 name, $2 save directory, $3 options, $4 content for a second session
    if [ -n "$4" ]; then export VKHOST_NEXT_CONTENT="$4"; else unset VKHOST_NEXT_CONTENT; fi
    VKHOST_SAVE_DIR="$2" VKHOST_VARS="$3" VKHOST_DUMP_INTERVAL=15 \
-   VKHOST_LOAD_PAUSE_MS=${PAUSE_MS:-3000} \
+   VKHOST_LOAD_PAUSE_MS=${PAUSE_MS:-0} \
       tools/vkhost/vkhost "$CORE" "$OUT/frame.exe" - "${RUN_FRAMES:-$FRAMES}" "$OUT/$1" \
       > "$OUT/$1.log" 2>&1 || { cat "$OUT/$1.log"; exit 1; }
 }
@@ -97,6 +96,29 @@ lane()
 lane plain   "${P}_internal_resolution=1x"
 lane scaled  "${P}_internal_resolution=2x;${P}_msaa=4x;${P}_filter=bilinear"
 
+# A list written with MSAA off, then used at 4x and back: passes that
+# differ only in sample count are told apart, so no pipeline is built for
+# the other's pass (a validation error), and each setting's pipelines come
+# from the list the second time.
+for m in 1x 4x 4x_again 1x_again; do
+   run "msaa_$m" "$OUT/save_msaa" "${P}_internal_resolution=1x;${P}_msaa=${m%_again}"
+   grep -q " 0 validation errors" "$OUT/msaa_$m.log" \
+      || { echo "msaa_$m: validation errors" >&2; fail=1; }
+done
+[ "$(built msaa_4x_again)" = 0 ] && [ "$(built msaa_1x_again)" = 0 ] \
+   || { echo "msaa: the list did not hold both sample counts" >&2; fail=1; }
+# A sample count above the device's falls back to the highest it has,
+# past any between it does not have either (lavapipe: 16x over 8x to 4x),
+# rather than looking for one forever.
+if ! VKHOST_SAVE_DIR="$OUT/save_msaa16" VKHOST_VARS="${P}_internal_resolution=1x;${P}_msaa=16x" \
+      timeout 300 tools/vkhost/vkhost "$CORE" "$OUT/frame.exe" - 10 "$OUT/msaa_16x" \
+      > "$OUT/msaa_16x.log" 2>&1 \
+   || ! grep -q " 0 validation errors" "$OUT/msaa_16x.log"; then
+   echo "msaa_16x: did not finish clean" >&2
+   tail -3 "$OUT/msaa_16x.log" >&2
+   fail=1
+fi
+
 # The device made again in the same process.
 run session "$OUT/save_session" "${P}_internal_resolution=1x" "$OUT/frame.exe"
 first=$(counts session | head -n 1); both=$(built session)
@@ -128,7 +150,7 @@ for damage in short byte version junk; do
       byte)    cp "$good" "$bad"
                printf '\377' | dd of="$bad" bs=1 seek=$((size / 2)) conv=notrunc 2>/dev/null ;;
       version) cp "$good" "$bad"
-               printf '\002' | dd of="$bad" bs=1 seek=8 conv=notrunc 2>/dev/null ;;
+               printf '\377' | dd of="$bad" bs=1 seek=8 conv=notrunc 2>/dev/null ;;
       junk)    head -c "$size" /dev/urandom > "$bad" ;;
    esac
    run "damaged_$damage" "$save" "${P}_internal_resolution=1x"

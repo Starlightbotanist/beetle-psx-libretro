@@ -21,6 +21,18 @@ Read the section that covers the code you touch before touching it.
   does no file I/O; a save the player made goes to the memory card
   writer, into room reserved for it. `sh tools/allocwatch/run.sh` holds
   every renderer to this.
+- **No pipeline built in a frame.** Pipelines, shaders and programs are
+  built at the renderer's start or on an option change, never at a
+  draw's first use. Vulkan's pipeline list is built before the first
+  frame (`sh tools/vkhost/pipeline_warm.sh`); one no list has seen yet is
+  the only exception, and goes on the list. OpenGL links none in a frame
+  or a savestate (`sh tools/glhost/steady_state.sh`).
+- **Nothing ends the process, nothing blocks.** No abort(), exit(),
+  printf() or stdout/stderr in the core: a failure goes to log_cb and the
+  core carries on (`python3 tools/no_abort/check.py`). retro_run never
+  waits long, and SET_SYSTEM_AV_INFO, which can make the frontend
+  reinitialise its drivers, is sent only between frames and only for what
+  changed (SET_GEOMETRY when that is all).
 - **Self-contained build.** The core builds from this tree with no
   system development packages; what it needs is in the tree.
 - **Every fix ships with its test**, which fails on the broken code and
