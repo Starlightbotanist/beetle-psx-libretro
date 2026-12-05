@@ -183,12 +183,12 @@ extern "C" {
 void CPU_AssertIRQ(unsigned which, bool asserted);
 void CPU_SetHalt(bool status);
 
-#ifdef HAVE_LIGHTREC
-void CPU_LightrecClear(uint32_t addr, uint32_t size);
-
 /* Words of code at address were changed from outside the machine: what
  * the instruction cache and the recompiler hold of them is dropped */
 void CPU_CodeWritten(uint32_t address, uint32_t words);
+
+#ifdef HAVE_LIGHTREC
+void CPU_LightrecClear(uint32_t addr, uint32_t size);
 #endif
 
 #ifdef __cplusplus
