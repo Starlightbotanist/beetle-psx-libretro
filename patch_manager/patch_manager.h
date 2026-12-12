@@ -100,6 +100,16 @@ RETRO_BEGIN_DECLS
  * at 1. On a console nothing answers and the write does nothing. */
 #define PATCH_MANAGER_GEOMETRY_SCALE_PORT 0x1F802070u
 
+/* GT2 tells the patch whether it shifted its camera-space vertices
+ * before subdivision. A word written here is the left shift, or zero
+ * for the path that leaves the coordinates alone. Tagged RTPS
+ * instructions undo that shift in PGXP W, preserving the GTE result. */
+#define PATCH_MANAGER_GT2_ROAD_SHIFT_PORT 0x1F802074u
+#define PATCH_MANAGER_GT2_SCALED_RTPS 0x4A181BC1u
+
+void patch_manager_gt2_set_road_shift(uint32_t shift);
+uint32_t patch_manager_gt2_road_shift(void);
+
 /* Patch memory: 1 MiB the core maps at physical 0x00800000 (0x80800000
  * cached, 0xA0800000 uncached), just past the mirrors of the console's
  * 2 MiB, while a game with patches is loaded. The game's code does not

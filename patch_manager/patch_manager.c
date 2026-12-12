@@ -1391,7 +1391,62 @@ static const patch_manager_patch_t lane_patches[] = {
    }
 };
 
+/* Each flat or Gouraud triangle or quad subdivider has three RTPS
+ * sites, for clipped original corners, the new center and new edges.
+ * Its shift test uses $a1 (LZCR - 17); the other entry never writes
+ * LZCR and must record zero. Both entries have a spare delay slot.
+ * The base register at each of those sites holds 0x1F800000. */
+#define GT2_ROAD_SHIFT_STATE PATCH_MANAGER_MEM_BASE
+#define GT2_ROAD_SHIFT(address, base, source) {address, \
+      0xAC000000u | ((base) << 21) | ((source) << 16) | \
+      (PATCH_MANAGER_GT2_ROAD_SHIFT_PORT & 0xFFFFu), 0u}
+#define GT2_ROAD_RTPS(address) {address, PATCH_MANAGER_GT2_SCALED_RTPS, 0x4A180001u}
+static const patch_manager_write_t scus94488_road_writes[] = {
+   /* Flat triangles ($t4). */
+   GT2_ROAD_SHIFT(0x800246E0u, 12u, 5u),
+   GT2_ROAD_SHIFT(0x80024780u, 12u, 0u),
+   GT2_ROAD_RTPS(0x80024804u),
+   GT2_ROAD_RTPS(0x800248ECu),
+   GT2_ROAD_RTPS(0x80024978u),
+   /* Flat quads ($t6). */
+   GT2_ROAD_SHIFT(0x80025040u, 14u, 5u),
+   GT2_ROAD_SHIFT(0x800250FCu, 14u, 0u),
+   GT2_ROAD_RTPS(0x8002517Cu),
+   GT2_ROAD_RTPS(0x800252BCu),
+   GT2_ROAD_RTPS(0x80025380u),
+   /* Gouraud triangles ($t5). */
+   GT2_ROAD_SHIFT(0x8002599Cu, 13u, 5u),
+   GT2_ROAD_SHIFT(0x80025A4Cu, 13u, 0u),
+   GT2_ROAD_RTPS(0x80025AF0u),
+   GT2_ROAD_RTPS(0x80025C2Cu),
+   GT2_ROAD_RTPS(0x80025CB8u),
+   /* Gouraud quads ($t6). */
+   GT2_ROAD_SHIFT(0x800263D8u, 14u, 5u),
+   GT2_ROAD_SHIFT(0x80026494u, 14u, 0u),
+   GT2_ROAD_RTPS(0x80026540u),
+   GT2_ROAD_RTPS(0x80026714u),
+   GT2_ROAD_RTPS(0x800267D8u)
+};
+#undef GT2_ROAD_RTPS
+#undef GT2_ROAD_SHIFT
+
+static const patch_manager_patch_t scus94488_patches[] = {
+   {
+      BEETLE_OPT(patch_scus94488_road_depth),
+      "PGXP Road Texture Correction",
+      "Corrects the depth scale used for perspective texturing on subdivided "
+      "track surfaces in Gran Turismo 2.",
+      pm_on_values,
+      scus94488_road_writes,
+      NULL, 0, GT2_ROAD_SHIFT_STATE, 0,
+      NULL, 0,
+      0, 1,
+      COUNT(pm_on_values), COUNT(scus94488_road_writes)
+   }
+};
+
 static const patch_manager_game_t patch_manager_games[] = {
+   {"SCUS-94488", scus94488_patches, COUNT(scus94488_patches)},
    {"SCUS-94300", scus94300_patches, COUNT(scus94300_patches)},
    {"SCUS-94301", scus94301_patches, COUNT(scus94301_patches)},
    {"SLUS-00214", slus00214_patches, COUNT(slus00214_patches)},
@@ -1779,6 +1834,34 @@ static void pm_write(uint8_t *ram, uint32_t address, uint32_t value)
    p[3]       = (uint8_t)(value >> 24);
 }
 
+static int pm_gt2_road_depth_active(void)
+{
+   return pm_game && pm_game->patches == scus94488_patches && pm_in[0]
+      && pm_mem_size >= sizeof(uint32_t);
+}
+
+static int pm_gt2_race_loaded(const uint8_t *ram)
+{
+   /* GT2 unpacks its race overlay in place. The decompressor can copy
+    * the subdivider's bytes into later routines, so the hook words
+    * alone can match too soon. Wait for the race initializer to
+    * register its draw callback. Bytes at the end of the overlay
+    * can still be present when GT2 loads a new race. */
+   return pm_read(ram, 0x80010000u) == 0x27BDFFE0u
+      && pm_read(ram, 0x801C6C38u) == 0x80018B00u;
+}
+
+void patch_manager_gt2_set_road_shift(uint32_t shift)
+{
+   if (pm_gt2_road_depth_active())
+      pm_write(NULL, GT2_ROAD_SHIFT_STATE, shift <= 15 ? shift : 0);
+}
+
+uint32_t patch_manager_gt2_road_shift(void)
+{
+   return pm_gt2_road_depth_active() ? pm_read(NULL, GT2_ROAD_SHIFT_STATE) : 0;
+}
+
 /* Is from in this version's code, its first stretch or its second */
 static int pm_in_code(const patch_manager_patch_t *p, uint32_t from)
 {
@@ -2045,6 +2128,10 @@ int patch_manager_frame(uint8_t *ram,
    {
       const patch_manager_patch_t *p = &pm_game->patches[i];
       const patch_manager_value_t *v = pm_value(i);
+
+      if (p->writes == scus94488_road_writes
+            && (pm_mem_size < sizeof(uint32_t) || !pm_gt2_race_loaded(ram)))
+         v = NULL;
 
       pm_gone(ram, p, code_written);
       if (!v)
