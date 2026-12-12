@@ -1329,6 +1329,15 @@ static const patch_manager_write_t slus00324_road_writes[] = {
    {0x800224C0u, 0x3404166Eu, 0x8FA40358u}
 };
 
+#include "slus00324/widescreen.h"
+
+#define BURNING_ROAD_WIDE_STATE 0x80820000u
+
+static const uint32_t slus00324_widescreen_old_code[] = {
+   BURNING_ROAD_WIDE_STATE + 0x20,
+   BURNING_ROAD_WIDE_STATE + 0x1020
+};
+
 static const patch_manager_patch_t slus00324_patches[] = {
    {
       BEETLE_OPT(patch_slus00324_road),
@@ -1341,6 +1350,29 @@ static const patch_manager_patch_t slus00324_patches[] = {
       0, 0,
       COUNT(pm_on_values),
       COUNT(slus00324_road_writes)
+   },
+   {
+      BEETLE_OPT(patch_slus00324_widescreen),
+      "Widescreen 16:9",
+      "Sets the core-provided aspect ratio to 16:9. Widens races and "
+      "replays and corrects the HUD and menu foreground.",
+      pm_on_values,
+      slus00324_widescreen_writes,
+      slus00324_widescreen_code,
+      BURNING_ROAD_WIDE_STATE + 0x2020,
+      BURNING_ROAD_WIDE_STATE,
+      BURNING_ROAD_WIDE_STATE + 0x10,
+      slus00324_widescreen_old_code, COUNT(slus00324_widescreen_old_code),
+      COUNT(slus00324_widescreen_code), 7,
+      COUNT(pm_on_values), COUNT(slus00324_widescreen_writes),
+      NULL, 0, 0,
+      PATCH_MANAGER_WIDESCREEN_16_9 | PATCH_MANAGER_STATE_KEPT,
+      NULL, 0,
+      NULL,
+      NULL, 0,
+      NULL, 0,
+      /* The SetGeomOffset call is loaded with the game executable. */
+      {0x80013874u, 0x04000000u}
    }
 };
 
@@ -1438,6 +1470,8 @@ static const patch_manager_game_t patch_manager_games[] = {
 #define PATCH_MANAGER_MAX_PATCHES 8
 
 static const patch_manager_game_t *pm_game;
+int patch_manager_widescreen_16_9;
+static int pm_widescreen_in;
 /* The game's console is a PAL one */
 static int pm_pal;
 /* For each patch of the game 1 + the value it is set to, 0 for off */
@@ -1524,6 +1558,8 @@ const patch_manager_game_t *patch_manager_find(const char *serial)
 void patch_manager_set_game(const patch_manager_game_t *game)
 {
    pm_game = game;
+   patch_manager_widescreen_16_9 = 0;
+   pm_widescreen_in = 0;
    memset(pm_selected, 0, sizeof(pm_selected));
    memset(pm_in, 0, sizeof(pm_in));
    pm_free_n = 0;
@@ -1581,14 +1617,23 @@ void patch_manager_select(unsigned patch, const char *value)
       return;
    p                 = &pm_game->patches[patch];
    pm_selected[patch] = 0;
-   if (!value)
-      return;
-   if ((p->flags & PATCH_MANAGER_EXPANSION_RAM) && pm_ram_size < 0x800000u)
-      return;
-   values = patch_manager_values(p, &n);
-   for (i = 0; i < n; i++)
-      if (!strcmp(values[i].value, value))
-         pm_selected[patch] = i + 1;
+   if (value && (!(p->flags & PATCH_MANAGER_EXPANSION_RAM)
+         || pm_ram_size >= 0x800000u))
+   {
+      values = patch_manager_values(p, &n);
+      for (i = 0; i < n; i++)
+         if (!strcmp(values[i].value, value))
+            pm_selected[patch] = i + 1;
+   }
+
+   /* The frontend aspect is selected before the game is ready to patch. */
+   if (p->flags & PATCH_MANAGER_WIDESCREEN_16_9)
+   {
+      patch_manager_widescreen_16_9 = 0;
+      for (i = 0; i < pm_game->num_patches && i < PATCH_MANAGER_MAX_PATCHES; i++)
+         if (pm_selected[i] && (pm_game->patches[i].flags & PATCH_MANAGER_WIDESCREEN_16_9))
+            patch_manager_widescreen_16_9 = 1;
+   }
 }
 
 static const patch_manager_value_t *pm_value(unsigned patch);
@@ -1793,6 +1838,12 @@ static uint32_t pm_read(const uint8_t *ram, uint32_t address)
    const uint8_t *p = pm_word((uint8_t *)ram, address);
    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16)
       | ((uint32_t)p[3] << 24);
+}
+
+int patch_manager_widescreen_project(void)
+{
+   return pm_widescreen_in && pm_mem_size >= 0x20004u
+      && pm_read(NULL, BURNING_ROAD_WIDE_STATE) != 0;
 }
 
 /* A patch's or a group's condition: none, or its word masked not zero */
@@ -2068,6 +2119,7 @@ int patch_manager_frame(uint8_t *ram,
 
    unsigned i;
    int changed = 0;
+   int widescreen_16_9 = 0;
 
    pm_free_n = 0;
    if (!pm_game)
@@ -2159,12 +2211,20 @@ int patch_manager_frame(uint8_t *ram,
                   pm_free_add(p->groups[g].code_address,
                         p->groups[g].code_words);
          }
+         if (in && (p->flags & PATCH_MANAGER_WIDESCREEN_16_9)
+               && pm_ready(ram, &p->ready))
+            widescreen_16_9 = 1;
          if (in != pm_in[i])
          {
             pm_in[i] = in;
             changed  = 1;
          }
       }
+   }
+   if (widescreen_16_9 != pm_widescreen_in)
+   {
+      pm_widescreen_in = widescreen_16_9;
+      changed = 1;
    }
    return changed;
 }
