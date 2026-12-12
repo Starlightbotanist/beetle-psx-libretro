@@ -336,6 +336,13 @@ int PGXP_NCLIP_valid(uint32_t sxy0, uint32_t sxy1, uint32_t sxy2)
 	return 0;
 }
 
+int PGXP_NCLIP_distinct_projections(void)
+{
+	return SXY0.count && SXY1.count && SXY2.count &&
+	       SXY0.count != SXY1.count && SXY0.count != SXY2.count && SXY1.count != SXY2.count &&
+	       SXY0.z > 0.f && SXY1.z > 0.f && SXY2.z > 0.f;
+}
+
 int PGXP_NCLIP_sign(void)
 {
 	/* Factored cross product - same algebra as the native integer NCLIP

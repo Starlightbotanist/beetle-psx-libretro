@@ -100,6 +100,17 @@ RETRO_BEGIN_DECLS
  * at 1. On a console nothing answers and the write does nothing. */
 #define PATCH_MANAGER_GEOMETRY_SCALE_PORT 0x1F802070u
 
+/* NCLIP's unused bits let an opted-in game patch name the original
+ * rendering instructions that may recover winding from PGXP. Bits 8..10
+ * identify the emitter; the hardware function and timing remain NCLIP's. */
+#define PATCH_MANAGER_NCLIP_WORD 0x4b400046u
+#define PATCH_MANAGER_NCLIP_EMITTER_MASK 0x700u
+
+/* The emitting game's relocated arena is active and has recovery room.
+ * The budget is in emulated memory so a save can resume the frame. */
+int patch_manager_winding_available(const uint8_t *ram);
+void patch_manager_winding_used(uint8_t *ram);
+
 /* Patch memory: 1 MiB the core maps at physical 0x00800000 (0x80800000
  * cached, 0xA0800000 uncached), just past the mirrors of the console's
  * 2 MiB, while a game with patches is loaded. The game's code does not

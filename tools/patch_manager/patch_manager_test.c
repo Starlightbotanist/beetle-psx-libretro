@@ -482,6 +482,63 @@ static uint32_t unit_param(const patch_manager_patch_t *p,
    return v->param;
 }
 
+static void unit_spyro_winding(const patch_manager_game_t *game, uint8_t *ram)
+{
+   const patch_manager_patch_t *p = &game->patches[0];
+   uint32_t start = 0x80820000u;
+   uint32_t limit = start + 0x60000u;
+
+   patch_manager_set_game(game);
+   patch_manager_set_ram_size(0x200000u);
+   memset(ram, 0, RAM_SIZE);
+   memset(unit_pmem, 0, PATCH_MANAGER_MEM_SIZE);
+   plant(ram, p);
+   patch_manager_select(0, p->values[0].value);
+   frame(ram);
+   wr32(ram, p->state_address, 2);
+   wr32(ram, 0x800757b0u, start);
+   wr32(ram, 0x80075710u, limit);
+   wr32(ram, 0x80075780u, 0x801a3bb0u);
+   check(!patch_manager_winding_available(ram),
+         "Spyro waits for a relocated frame");
+   wr32(ram, 0x80075780u, limit);
+   check(patch_manager_winding_available(ram),
+         "Spyro accepts the patch memory arena");
+   patch_manager_set_ram_size(0x800000u);
+   check(patch_manager_winding_available(ram),
+         "Spyro uses the same arena with expanded main RAM");
+   wr32(ram, 0x800757b0u, 0x80400000u);
+   wr32(ram, 0x80075710u, 0x80460000u);
+   wr32(ram, 0x80075780u, 0x80460000u);
+   check(!patch_manager_winding_available(ram),
+         "Spyro waits for old expanded RAM draws to finish");
+   wr32(ram, 0x800757b0u, start);
+   wr32(ram, 0x80075710u, limit);
+   wr32(ram, 0x80075780u, limit);
+   wr32(ram, 0x800758b0u, 1);
+   check(!patch_manager_winding_available(ram),
+         "Spyro preserves winding after an arena overflow");
+   wr32(ram, 0x800758b0u, 0);
+   wr32(ram, 0x80075710u, start + 0x3fffu);
+   check(!patch_manager_winding_available(ram),
+         "Spyro gives sprite records their room before recovering faces");
+   wr32(ram, 0x80075710u, start + 0x4000u);
+   check(patch_manager_winding_available(ram),
+         "Spyro uses the budget at the exact margin");
+   patch_manager_winding_used(ram);
+   check(rd32(ram, p->state_address) == 1 && patch_manager_winding_available(ram),
+         "recovering winding consumes one decision");
+   patch_manager_winding_used(ram);
+   check(!patch_manager_winding_available(ram),
+         "Spyro leaves winding alone when the budget is spent");
+   wr32(ram, p->state_address, 1);
+   patch_manager_select(0, NULL);
+   frame(ram);
+   check(!patch_manager_winding_available(ram) && rd32(ram, 0x800757b0u) == start,
+         "turning off winding leaves the in-flight arena alone");
+   patch_manager_set_game(NULL);
+}
+
 static int unit(const char *serial)
 {
    const patch_manager_game_t *game = patch_manager_find(serial);
@@ -770,12 +827,15 @@ static int unit(const char *serial)
 
 
          /* again: nothing more */
-         wr32(ram, p->state_address + 4 * (p->state_words - 1), 0x55u);
+         for (i = 0; i < p->state_words; i++)
+            if (p->state_address + 4 * i != p->param_address)
+               wr32(ram, p->state_address + 4 * i, 0x55u);
          frame(ram);
          check(!written_calls, "a patch that is in is not written again");
-         check(!p->state_words || rd32(ram, p->state_address
-                  + 4 * (p->state_words - 1)) == 0x55u,
-               "what the code keeps is the code's");
+         for (i = 0; i < p->state_words; i++)
+            if (p->state_address + 4 * i != p->param_address)
+               check(rd32(ram, p->state_address + 4 * i) == 0x55u,
+                     "what the code keeps is the code's");
 
          /* the program clears the code as it starts: the code again */
          if (p->code_words)
@@ -1123,6 +1183,8 @@ static int unit(const char *serial)
       const patch_manager_loop_t *loops = (const patch_manager_loop_t *)ram;
       check(!patch_manager_loops(&loops) && !loops, "and has no loops");
    }
+   if (!strcmp(serial, "SCUS-94228"))
+      unit_spyro_winding(game, ram);
    patch_manager_set_memory(NULL, 0);
    free(unit_pmem);
    unit_pmem = NULL;

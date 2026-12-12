@@ -1316,6 +1316,70 @@ static const patch_manager_patch_t slus00214_patches[] = {
 
 /* ---------------------------------------------------------------------- */
 
+/* Spyro the Dragon (USA). The frame selects one of two larger GPU packet
+ * arenas before setting up the camera. The marked NCLIPs are the game's
+ * drawing decisions. Integer rounding can erase or reverse the winding
+ * of a face, so use the verified projections at these decisions. */
+#include "scus94228/geometry_code.h"
+
+#define SPYRO_NCLIP(address, emitter) \
+   {address, PATCH_MANAGER_NCLIP_WORD | ((emitter) << 8), 0x4b400006u}
+
+static const patch_manager_write_t scus94228_geometry_writes[] = {
+   {0x8001EDD8u, JAL(SPYRO_GEOMETRY_CODE), 0x0C00CF14u},
+   /* Actors and secondary actors. */
+   SPYRO_NCLIP(0x8002008cu, 0), SPYRO_NCLIP(0x800200e0u, 0),
+   SPYRO_NCLIP(0x80020384u, 0),
+   SPYRO_NCLIP(0x80021858u, 1), SPYRO_NCLIP(0x800218a0u, 1),
+   SPYRO_NCLIP(0x80021b60u, 1),
+   /* Sprite primitive queue and Spyro's model. */
+   SPYRO_NCLIP(0x80023328u, 2), SPYRO_NCLIP(0x80023354u, 2),
+   SPYRO_NCLIP(0x80023560u, 2), SPYRO_NCLIP(0x80023760u, 2),
+   SPYRO_NCLIP(0x80024cecu, 3), SPYRO_NCLIP(0x80024d1cu, 3),
+   SPYRO_NCLIP(0x80024ef0u, 3), SPYRO_NCLIP(0x800251a8u, 3),
+   /* World chunk polygons and their subdivision paths. */
+   SPYRO_NCLIP(0x80026418u, 4), SPYRO_NCLIP(0x80026448u, 4),
+   SPYRO_NCLIP(0x80026618u, 4), SPYRO_NCLIP(0x80026c44u, 4),
+   SPYRO_NCLIP(0x80026c88u, 4), SPYRO_NCLIP(0x800271ecu, 4),
+   SPYRO_NCLIP(0x80027e08u, 4), SPYRO_NCLIP(0x80027e40u, 4),
+   SPYRO_NCLIP(0x800284ecu, 4), SPYRO_NCLIP(0x80029308u, 4),
+   SPYRO_NCLIP(0x80029340u, 4), SPYRO_NCLIP(0x80029f40u, 4),
+   /* Flame trail and actor drop shadows. Portal sky uses NCLIP to
+    * classify vertices for clipping, and keeps the integer result. */
+   SPYRO_NCLIP(0x80059090u, 5), SPYRO_NCLIP(0x800590f4u, 5),
+   SPYRO_NCLIP(0x80059158u, 5), SPYRO_NCLIP(0x800591bcu, 5),
+   SPYRO_NCLIP(0x8005a2e0u, 5)
+};
+
+static const uint32_t scus94228_old_code[] = {
+   0x80810000u, 0x80811000u, 0x80812000u
+};
+
+static const patch_manager_write_t scus94228_gone[] = {
+   /* The stepping-stone preview branched here into its own code. */
+   {0x800200f4u, 0, 0x05c0000eu}
+};
+
+static const patch_manager_patch_t scus94228_patches[] = {
+   {
+      BEETLE_OPT(patch_scus94228_geometry),
+      "PGXP Geometry Correction",
+      "Recovers thin geometry that the game's integer clipping would drop. "
+      "Enable PGXP Operation Mode and leave PGXP Primitive Culling off.",
+      pm_on_values,
+      scus94228_geometry_writes,
+      spyro_geometry_code, SPYRO_GEOMETRY_CODE,
+      SPYRO_WINDING_BUDGET, SPYRO_GEOMETRY_PARAM,
+      scus94228_old_code, COUNT(scus94228_old_code),
+      COUNT(spyro_geometry_code), 1,
+      COUNT(pm_on_values), COUNT(scus94228_geometry_writes),
+      NULL, 0, 0,
+      PATCH_MANAGER_STATE_KEPT,
+      NULL, 0, NULL, NULL, 0, NULL, 0, {0, 0},
+      scus94228_gone, COUNT(scus94228_gone)
+   }
+};
+
 /* The test lane's (tools/patch_manager): a patch of no game, with which
  * the lane's own programs see the console keep its time at every setting
  * (PATCH_MANAGER_STOCK_TIME) on an NTSC and on a PAL console. Its serials
@@ -1392,6 +1456,7 @@ static const patch_manager_patch_t lane_patches[] = {
 };
 
 static const patch_manager_game_t patch_manager_games[] = {
+   {"SCUS-94228", scus94228_patches, COUNT(scus94228_patches)},
    {"SCUS-94300", scus94300_patches, COUNT(scus94300_patches)},
    {"SCUS-94301", scus94301_patches, COUNT(scus94301_patches)},
    {"SLUS-00214", slus00214_patches, COUNT(slus00214_patches)},
@@ -1777,6 +1842,32 @@ static void pm_write(uint8_t *ram, uint32_t address, uint32_t value)
    p[1]       = (uint8_t)(value >> 8);
    p[2]       = (uint8_t)(value >> 16);
    p[3]       = (uint8_t)(value >> 24);
+}
+
+int patch_manager_winding_available(const uint8_t *ram)
+{
+   uint32_t limit, cursor, sprites, budget;
+
+   if (!pm_game || pm_game->patches != scus94228_patches || !pm_in[0])
+      return 0;
+   limit = pm_read(ram, 0x80075780u);
+   if (limit != SPYRO_ARENA_FIRST + SPYRO_ARENA_SIZE &&
+         limit != SPYRO_ARENA_SECOND + SPYRO_ARENA_SIZE)
+      return 0;
+   cursor = pm_read(ram, 0x800757b0u);
+   sprites = pm_read(ram, 0x80075710u);
+   if (cursor < limit - SPYRO_ARENA_SIZE || sprites > limit ||
+         sprites <= cursor || sprites - cursor < 0x4000u ||
+         pm_read(ram, 0x800758b0u))
+      return 0;
+   budget = pm_read(ram, SPYRO_WINDING_BUDGET);
+   return budget && budget <= SPYRO_WINDING_MAX;
+}
+
+void patch_manager_winding_used(uint8_t *ram)
+{
+   uint32_t budget = pm_read(ram, SPYRO_WINDING_BUDGET);
+   pm_write(ram, SPYRO_WINDING_BUDGET, budget - 1);
 }
 
 /* Is from in this version's code, its first stretch or its second */

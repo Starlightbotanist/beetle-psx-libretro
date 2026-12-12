@@ -28,7 +28,9 @@
 #include "../pgxp/pgxp_gte.h"
 #include "../pgxp/pgxp_main.h"
 #include "../pgxp/pgxp_gpu.h"
+#include "../../patch_manager/patch_manager.h"
 #include "gte.h"
+#include "psx_mem.h"
 
 extern bool psx_gte_overclock;
 
@@ -1802,18 +1804,37 @@ static int32_t NCLIP(uint32_t instr)
                         (int64_t)x1 * (y2 - y0) +
                         (int64_t)x2 * (y0 - y1);
    int32_t sum = F(native_sum);
+   uint32_t modes = PGXP_GetModes();
+   int patch_winding = !(modes & PGXP_NCLIP_IMPL) &&
+         (modes & PGXP_MODE_MEMORY) &&
+         (instr & ~PATCH_MANAGER_NCLIP_EMITTER_MASK) == PATCH_MANAGER_NCLIP_WORD &&
+         MainRAM && patch_manager_winding_available(MainRAM->data8);
 
    /* PGXP_NCLIP wants the three XY_FIFO entries packed as u32. The
     * previous code did `*((uint32*)&XY_FIFO[N])` which is a strict
     * aliasing violation; memcpy is well-defined and modern compilers
     * fold it into a single mov per call. */
-   if (PGXP_GetModes() & PGXP_NCLIP_IMPL) {
+   if ((modes & PGXP_NCLIP_IMPL) || patch_winding) {
       uint32_t v0, v1, v2;
       memcpy(&v0, &XY_FIFO(0), sizeof(v0));
       memcpy(&v1, &XY_FIFO(1), sizeof(v1));
       memcpy(&v2, &XY_FIFO(2), sizeof(v2));
       if (PGXP_NCLIP_valid(v0, v1, v2))
-         sum = PGXP_NCLIP_preserve_magnitude(sum, PGXP_NCLIP_sign());
+      {
+         if (modes & PGXP_NCLIP_IMPL)
+            sum = PGXP_NCLIP_preserve_magnitude(sum, PGXP_NCLIP_sign());
+         else if (PGXP_NCLIP_distinct_projections())
+         {
+            int32_t corrected = PGXP_NCLIP_preserve_magnitude(sum,
+                  PGXP_NCLIP_sign());
+
+            if (corrected != sum)
+            {
+               sum = corrected;
+               patch_manager_winding_used(MainRAM->data8);
+            }
+         }
+      }
    }
 
    SET_MAC(0, sum);
