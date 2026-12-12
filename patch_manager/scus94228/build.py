@@ -34,7 +34,11 @@ with tempfile.TemporaryDirectory() as temp:
         address, _, name = line.split()
         symbols[name] = int(address, 16)
 
-words = struct.unpack("<" + "I" * (len(code) // 4), code)
+# GNU binutils can pad the text section past the hook. Ship only its instructions.
+size = symbols["spyro_frame_end"] - symbols["spyro_frame"]
+if not 0 < size <= len(code) or size % 4:
+    raise ValueError("Invalid Spyro frame hook size")
+words = struct.unpack("<" + "I" * (size // 4), code[:size])
 lines = ["/* Made by build.py from geometry.S: do not edit. */",
          f"#define SPYRO_GEOMETRY_CODE 0x{symbols['spyro_frame']:08X}u"]
 for name in ("spyro_geometry_param", "spyro_winding_budget", "spyro_winding_max",

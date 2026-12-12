@@ -39,3 +39,4 @@ set_frame:
 camera:
 	j	0x80033c50
 	 nop
+spyro_frame_end:
