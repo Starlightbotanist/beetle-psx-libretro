@@ -1826,7 +1826,7 @@ static int32_t NCLIP(uint32_t instr)
          else if (PGXP_NCLIP_distinct_projections())
          {
             int32_t corrected = PGXP_NCLIP_preserve_magnitude(sum,
-                  PGXP_NCLIP_sign());
+                  PGXP_NCLIP_screen_sign());
 
             if (corrected != sum)
             {

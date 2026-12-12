@@ -343,23 +343,33 @@ int PGXP_NCLIP_distinct_projections(void)
 	       SXY0.z > 0.f && SXY1.z > 0.f && SXY2.z > 0.f;
 }
 
-int PGXP_NCLIP_sign(void)
+static inline int pgxp_nclip_sign(double x0, double y0,
+		double x1, double y1, double x2, double y2)
 {
-	/* Factored cross product - same algebra as the native integer NCLIP
-	 * (x0*(y1-y2) + x1*(y2-y0) + x2*(y0-y1)) - accumulated in double.
-	 * The previous form summed six separate float products; for the thin /
-	 * near-degenerate triangles typical of PSX geometry that suffers
-	 * catastrophic cancellation (observed error up to ~1.4 in the int32
-	 * result written to MAC0).  Double + the factored form is accurate to
-	 * the true cross product of the (float) shadow coords. */
-	double nclip = (double)SX0 * ((double)SY1 - (double)SY2)
-	             + (double)SX1 * ((double)SY2 - (double)SY0)
-	             + (double)SX2 * ((double)SY0 - (double)SY1);
+	/* Use the native factored cross product in double so thin triangles
+	 * retain their orientation without cancellation in the products. */
+	double nclip = x0 * (y1 - y2) + x1 * (y2 - y0) + x2 * (y0 - y1);
 
 	/* Ignore a result too close to zero to provide a stable orientation.
 	 * This is equivalent to the old fractional adjustment followed by
 	 * truncation, without retaining a magnitude that the caller discards. */
 	return nclip > 0.1 ? 1 : nclip < -0.1 ? -1 : 0;
+}
+
+int PGXP_NCLIP_sign(void)
+{
+	return pgxp_nclip_sign(SX0, SY0, SX1, SY1, SX2, SY2);
+}
+
+int PGXP_NCLIP_screen_sign(void)
+{
+	/* Marked game emitters test the orientation of the vertices the GPU
+	 * will draw. Wrap their shadows as the rasterizer does, since a
+	 * single wrapped corner can otherwise reverse the winding. */
+	return pgxp_nclip_sign(
+		PGXP_WrapScreenCoordinate(SX0), PGXP_WrapScreenCoordinate(SY0),
+		PGXP_WrapScreenCoordinate(SX1), PGXP_WrapScreenCoordinate(SY1),
+		PGXP_WrapScreenCoordinate(SX2), PGXP_WrapScreenCoordinate(SY2));
 }
 
 static void PGXP_MTC2_int(const PGXP_value *value, uint32_t reg)
