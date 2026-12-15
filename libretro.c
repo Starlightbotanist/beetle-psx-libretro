@@ -1383,7 +1383,9 @@ MultiAccessSizeMem *PIOMem = NULL;
 MultiAccessSizeMem *MainRAM = NULL;
 uint32_t psx_main_ram_mask = PSX_RAM_SIZE_STANDARD - 1;
 MultiAccessSizeMem *ScratchRAM = NULL;
-/* See psx_mem.h: there only while a Patch Manager game is loaded */
+/* Savestates keep the storage even for patches that never expose it
+ * to the game. Only the mapped view belongs on the console's bus. */
+static MultiAccessSizeMem *patch_storage;
 MultiAccessSizeMem *PatchMem = NULL;
 
 typedef char patch_memory_is_where_the_patch_manager_has_it[
@@ -1397,15 +1399,17 @@ static uint8_t *patch_keep_ram;
 /* Patch memory in or out of the console's address space */
 static void patch_memory_map(bool on)
 {
+   bool was_mapped = PatchMem != NULL;
+
    /* Publish both buffers together. Guest code also needs the CPU's
     * free sections, which are enabled by the RAM backup. */
    if (on)
    {
       if (!patch_keep_ram)
          patch_keep_ram = (uint8_t *)malloc(MainRAM->size);
-      if (!PatchMem && patch_keep_ram)
-         PatchMem = MultiAccessSizeMem_New(PSX_PATCH_MEM_SIZE);
-      if (!patch_keep_ram || !PatchMem)
+      if (!patch_storage && patch_keep_ram)
+         patch_storage = MultiAccessSizeMem_New(PSX_PATCH_MEM_SIZE);
+      if (!patch_keep_ram || !patch_storage)
       {
          log_cb(RETRO_LOG_WARN, "Could not allocate patch memory. "
                "Patches requiring it are disabled.\n");
@@ -1413,16 +1417,18 @@ static void patch_memory_map(bool on)
       }
    }
    CPU_SetKeepRAM(on ? patch_keep_ram : NULL);
-   if (PatchMem)
-      CPU_SetPatchMemory(PSX_CPU, on ? PatchMem->data8 : NULL,
+   PatchMem = on && !patch_manager_game()->private_state ? patch_storage : NULL;
+   if (PatchMem || was_mapped)
+      CPU_SetPatchMemory(PSX_CPU, PatchMem ? PatchMem->data8 : NULL,
             PSX_PATCH_MEM_SIZE);
-   patch_manager_set_memory(on ? PatchMem->data8 : NULL, PSX_PATCH_MEM_SIZE);
+   patch_manager_set_memory(on ? patch_storage->data8 : NULL,
+         PSX_PATCH_MEM_SIZE);
    if (!on)
    {
       free(patch_keep_ram);
       patch_keep_ram = NULL;
-      MultiAccessSizeMem_Free(PatchMem);
-      PatchMem = NULL;
+      MultiAccessSizeMem_Free(patch_storage);
+      patch_storage = NULL;
    }
 }
 
@@ -2595,8 +2601,8 @@ static void PSX_Power(void)
    cd_warned_slow = false;
 
    memset(MultiAccessSizeMem_get_data32(MainRAM), 0, MainRAM->size);
-   if (PatchMem)
-      memset(PatchMem->data8, 0, PSX_PATCH_MEM_SIZE);
+   if (patch_storage)
+      memset(patch_storage->data8, 0, PSX_PATCH_MEM_SIZE);
 
    for(i = 0; i < 9; i++)
       SysControl.Regs[i] = 0;
@@ -4526,7 +4532,7 @@ static int MainStateAction(StateMem *sm, int load, int data_only, bool probe)
       SFEND
    };
 
-   if (probe && !PatchMem && patch_manager_game())
+   if (probe && !patch_storage && patch_manager_game())
    {
       /* The saved CPU can be inside a patch. Check before restoring
        * anything, accepting older states without a patch section. */
@@ -4621,7 +4627,7 @@ int StateAction(StateMem *sm, int load, int data_only)
     * Optional sections, written only while it is there: a state from
     * before it loads with it cleared, and the Patch Manager puts the
     * patches' code back on the next frame */
-   if (PatchMem)
+   if (patch_storage)
    {
       static uint32_t extent;
       static uint32_t size = PSX_PATCH_MEM_SIZE;
@@ -4637,7 +4643,7 @@ int StateAction(StateMem *sm, int load, int data_only)
       if (load)
       {
          extent = 0;
-         memset(PatchMem->data8, 0, PSX_PATCH_MEM_SIZE);
+         memset(patch_storage->data8, 0, PSX_PATCH_MEM_SIZE);
       }
       else if (sm->sizing)
          /* retro_serialize_size(): the most it can be, so the size a
@@ -4646,7 +4652,7 @@ int StateAction(StateMem *sm, int load, int data_only)
       else
       {
          extent = PSX_PATCH_MEM_SIZE;
-         while (extent && !PatchMem->data8[extent - 1])
+         while (extent && !patch_storage->data8[extent - 1])
             extent--;
          extent = (extent + 0xFFF) & ~0xFFFu;
       }
@@ -4658,7 +4664,7 @@ int StateAction(StateMem *sm, int load, int data_only)
       PmemData[0].size  = sizeof(size);
       PmemData[0].flags = MDFNSTATE_RLSB32;
       PmemData[0].name  = "size";
-      PmemData[1].v     = PatchMem->data8;
+      PmemData[1].v     = patch_storage->data8;
       PmemData[1].size  = extent;
       PmemData[1].flags = 0;
       PmemData[1].name  = "data";

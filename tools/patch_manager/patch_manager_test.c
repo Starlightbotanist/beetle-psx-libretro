@@ -2714,6 +2714,18 @@ static int pmem_test(const char *core_path, const char *serial,
       return 1;
    ram   = (const uint8_t *)c.get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
    size0 = c.serialize_size();
+   if (game->private_state)
+   {
+      check(saw_option, "the core recognized the disc with private state");
+      for (i = 0; i < 30; i++)
+         c.run();
+      check(rd32(ram, 0x40c) == 2 && (rd32(ram, 0x418) & 0x8000)
+            && rd32(ram, 0x414) != 0x03E0 && !rd32(ram, 0x420),
+            "private state is out of reach of the CPU and DMA");
+      unload(&c);
+      variable_size = 0;
+      return failures != 0;
+   }
    for (i = 0; i < 600 && !rd32(ram, 0x410); i++)
       c.run();
    check(rd32(ram, 0x40c) == 1,

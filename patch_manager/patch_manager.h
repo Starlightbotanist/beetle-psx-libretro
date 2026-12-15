@@ -153,7 +153,7 @@ RETRO_BEGIN_DECLS
 
 /* Patch memory: 1 MiB the core maps at physical 0x00800000 (0x80800000
  * cached, 0xA0800000 uncached), just past the mirrors of the console's
- * 2 MiB, while a game with patches is loaded. The game's code does not
+ * 2 MiB, unless the disc uses private state only. The game's code does not
  * write there, so a patch's code and what it keeps are safe from it: the
  * code runs from it (jal from the game's own words reaches it), it is
  * read and written like RAM, and the GPU's and ordering-table DMA reach
@@ -423,6 +423,9 @@ typedef struct patch_manager_game
    const struct patch_manager_game *other;
    uint32_t id_address;
    uint32_t id_word;
+   /* The core alone uses patch memory. Save it as usual, but keep it
+    * off the console's bus and out of the recompiler's memory map. */
+   int private_state;
 } patch_manager_game_t;
 
 /* The patches of the disc with this serial ("SCUS-94300"), NULL for none */
