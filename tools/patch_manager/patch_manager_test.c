@@ -664,10 +664,14 @@ static void gt2_race(uint8_t *ram, int retail, int ready)
 }
 
 /* The race decompresses in place. Check its callback as well as the
- * instructions themselves, including a command with the same high half. */
+ * instructions themselves, including a command with the same high half.
+ * The model option acts on loaded data independently of the code. */
 static void gt2_test(uint8_t *ram, const patch_manager_game_t *game, int retail)
 {
    const patch_manager_patch_t *p = game->patches;
+   uint32_t table = retail ? 0x800A92A4u : 0x800A9504u;
+   uint32_t car = 0x80100000u;
+   uint32_t a = car + 0x12DCu, b = car + 0x1C0Cu;
    uint32_t site = p->writes[2].address;
 
    check(game->private_state, "GT2 keeps its state off the console's bus");
@@ -715,6 +719,49 @@ static void gt2_test(uint8_t *ram, const patch_manager_game_t *game, int retail)
    check(!patch_manager_gt2_road_shift(), "an invalid shift clears the old one");
    patch_manager_select(0, NULL);
    check(frame(ram) && sites_are(ram, p, 0), "GT2 off restores both subdividers");
+
+   wr32(ram, table + 20, car);
+   wr32(ram, car, 0x00025447u);
+   wr32(ram, car + 0x884u, 0x00CD008Eu);
+   wr32(ram, a, 0x00732871u);
+   wr32(ram, b, 0x00297270u);
+   wr32(ram, a + 4, 0x80000211u);
+   wr32(ram, b + 4, 0x800002B1u);
+   wr32(ram, a + 12, 0x25000000u);
+   wr32(ram, b + 12, 0x25000000u);
+   wr32(ram, a + 16, 0x78685716u);
+   wr32(ram, b + 16, 0x78685716u);
+   patch_manager_select(1, p[1].values[0].value);
+   frame(ram);
+   patch_manager_select(1, NULL);
+   frame(ram);
+   check(rd32(ram, a + 4) == 0x80000211u && rd32(ram, b + 4) == 0x800002B1u,
+         "GT2 leaves a pre-edited model alone");
+   wr32(ram, a + 4, 0x80000210u);
+   patch_manager_select(1, p[1].values[0].value);
+   frame(ram);
+   check(rd32(ram, a + 4) == 0x80000210u, "GT2 rejects a partial match");
+   wr32(ram, b + 4, 0x800002B0u);
+   frame(ram);
+   check(rd32(ram, a + 4) == 0x80000211u && rd32(ram, b + 4) == 0x800002B1u
+         && sites_are(ram, p, 0), "both bumper faces change with geometry off");
+   wr32(ram, b + 16, 0);
+   patch_manager_select(1, NULL);
+   frame(ram);
+   check(rd32(ram, a + 4) == 0x80000211u, "GT2 restore waits for a full match");
+   wr32(ram, b + 16, 0x5716u);
+   frame(ram);
+   check(rd32(ram, a + 4) == 0x80000210u && rd32(ram, b + 4) == 0x800002B0u,
+         "GT2 restores both owned faces after the palette moves");
+
+   patch_manager_select(1, p[1].values[0].value);
+   frame(ram);
+   wr32(ram, table, car);
+   wr32(ram, table + 20, 0);
+   patch_manager_select(1, NULL);
+   frame(ram);
+   check(rd32(ram, a + 4) == 0x80000210u && rd32(ram, b + 4) == 0x800002B0u,
+         "GT2 restores the same model in another slot");
 }
 
 static int unit_game(const patch_manager_game_t *game, const char *serial);
@@ -1099,8 +1146,12 @@ static int unit_game(const patch_manager_game_t *game, const char *serial)
                      | PATCH_MANAGER_ON_WITH_RESIDENT))
                acted_on = 1;
 
-      if (!strcmp(serial, "SCUS-94455") || !strcmp(serial, "SCUS-94488"))
+      /* GT2's model data lives at the loaded car's address. */
+      if (n == 1 && (!strcmp(serial, "SCUS-94455") || !strcmp(serial, "SCUS-94488")))
+      {
          gt2_test(ram, game, !strcmp(serial, "SCUS-94455"));
+         continue;
+      }
 
       /* the table itself */
       check(p->num_values

@@ -1897,7 +1897,9 @@ static const patch_manager_value_t gt2_geometry_values[] = {
    {"enabled", "ON (PGXP)", 0, 0, 0, 0, 0, 0, 0, PATCH_MANAGER_GEOMETRY_PGXP}
 };
 
-#define GT2_PATCHES(geometry_key) \
+#define GT2_CAR_STATE (PATCH_MANAGER_MEM_BASE + 4u)
+#define GT2_CARS 6u
+#define GT2_PATCHES(geometry_key, car_key) \
    { \
       geometry_key, "Geometry Correction", \
       "Corrects perspective across subdivided track surfaces. Internal " \
@@ -1907,13 +1909,23 @@ static const patch_manager_value_t gt2_geometry_values[] = {
       NULL, 0, GT2_ROAD_SHIFT_STATE, 0, NULL, 0, 0, 1, \
       COUNT(gt2_geometry_values), COUNT(gt2_road_writes), \
       NULL, 0, 0, PATCH_MANAGER_STATE_KEPT \
+   }, \
+   { \
+      car_key, "Car Model Corrections", \
+      "Corrects the draw order of the Corvette's front bumper and the " \
+      "'69 Camaro's exhaust pipes.", \
+      pm_on_values, NULL, \
+      NULL, 0, GT2_CAR_STATE, 0, NULL, 0, 0, GT2_CARS, \
+      COUNT(pm_on_values), 0 \
    }
 
 static const patch_manager_patch_t scus94455_patches[] = {
-   GT2_PATCHES(BEETLE_OPT(patch_scus94455_geometry))
+   GT2_PATCHES(BEETLE_OPT(patch_scus94455_geometry),
+         BEETLE_OPT(patch_scus94455_car_models))
 };
 static const patch_manager_patch_t scus94488_patches[] = {
-   GT2_PATCHES(BEETLE_OPT(patch_scus94488_road_depth))
+   GT2_PATCHES(BEETLE_OPT(patch_scus94488_road_depth),
+         BEETLE_OPT(patch_scus94488_car_models))
 };
 #undef GT2_PATCHES
 
@@ -2590,6 +2602,151 @@ static uint32_t pm_gt2_cars(const uint8_t *ram)
       && pm_read(ram, 0x801C6C38u) == 0x80018B00u ? 0x800A9504u : 0;
 }
 
+/* Faces in GT2's loaded car models, relative to the start of the model.
+ * Order 16 draws these inner faces over the body at some angles. Put
+ * them one bucket earlier. The game relocates the palette and texture
+ * page, so check the first UV pair without the palette above it. */
+typedef struct
+{
+   uint16_t offset;
+   uint16_t uv;
+   uint32_t corners;
+   uint32_t order;
+} gt2_face_t;
+
+/* Corvette Coupe and Grand Sport '96, ZR-1 '95. The two inner bumper
+ * triangles share the same order and UVs on the day and night models. */
+#define GT2_BUMPER(name, left, right, a, b) \
+   static const gt2_face_t name[] = { \
+      {left,  0x5716u, a, 0x80000210u}, \
+      {right, 0x5716u, b, 0x800002B0u} \
+   }
+GT2_BUMPER(gt2_coupe,       0x12DC, 0x1C0C, 0x00732871u, 0x00297270u);
+GT2_BUMPER(gt2_coupe_night, 0x1354, 0x1CF4, 0x00772875u, 0x00297674u);
+GT2_BUMPER(gt2_zr1,         0x1364, 0x1C5C, 0x00732871u, 0x00297270u);
+GT2_BUMPER(gt2_zr1_night,   0x13D8, 0x1D40, 0x00772875u, 0x00297674u);
+#undef GT2_BUMPER
+
+/* Camaro Z28 '69. Both detailed models have the pipes poking through
+ * the rear valance. Day and night use the same faces. */
+static const gt2_face_t gt2_camaro[] = {
+   {0x1EEC, 0x9FC0, 0x93929190u, 0x80001250u},
+   {0x1F08, 0xA868, 0x96959094u, 0x800012D0u},
+   {0x1F24, 0xA86B, 0x95969791u, 0x80001350u},
+   {0x24D4, 0x9FC0, 0x31352F2Eu, 0x80001410u},
+   {0x24F0, 0xA868, 0x2E303332u, 0x80001490u},
+   {0x250C, 0xA86B, 0x34333031u, 0x80001510u},
+   {0x37E4, 0x9EC0, 0x1A868518u, 0x80000B90u},
+   {0x3A4C, 0x9EC0, 0x4E4D4C4Bu, 0x80000C10u},
+   {0x3A68, 0xAB69, 0x51504B4Fu, 0x80000C90u},
+   {0x3A84, 0xAB6A, 0x5051524Cu, 0x80000D10u},
+   {0x3C28, 0xAB69, 0x18191C1Bu, 0x80000E10u},
+   {0x3C44, 0xAB6A, 0x1D1C191Au, 0x80000E90u}
+};
+
+static const struct
+{
+   uint32_t counts;
+   uint32_t command;
+   const gt2_face_t *faces;
+   unsigned count;
+} gt2_models[] = {
+   {0x00CD008Eu, 0x25000000u, gt2_coupe,       COUNT(gt2_coupe)},
+   {0x00E30092u, 0x25000000u, gt2_coupe_night, COUNT(gt2_coupe_night)},
+   {0x00D3009Cu, 0x25000000u, gt2_zr1,         COUNT(gt2_zr1)},
+   {0x00E800A0u, 0x25000000u, gt2_zr1_night,   COUNT(gt2_zr1_night)},
+   {0x013B00F4u, 0x2D000000u, gt2_camaro,      COUNT(gt2_camaro)}
+};
+
+static void pm_gt2_model(uint8_t *ram, uint32_t base, uint32_t state, int on)
+{
+   uint32_t owner = pm_read(NULL, state);
+   uint32_t counts, key, patched;
+   const gt2_face_t *faces;
+   unsigned m, i, count;
+
+   if (!on && !owner)
+      return;
+   /* Each slot holds a 0x5000-byte model in main RAM. */
+   if (base < 0x80000000u || base > 0x80200000u - 0x5000u
+         || (base & 3) || pm_read(ram, base) != 0x00025447u)
+      return;
+   counts = pm_read(ram, base + 0x884u);
+   for (m = 0; m < COUNT(gt2_models); m++)
+      if (counts == gt2_models[m].counts)
+         break;
+
+   /* Save which model we changed alongside its data. A different car
+    * in the slot, or an already edited model, is not ours to restore. */
+   key = base | (m << 24);
+   if (owner && owner != key)
+      pm_write(NULL, state, 0);
+   if (m == COUNT(gt2_models))
+      return;
+   faces = gt2_models[m].faces;
+   count = gt2_models[m].count;
+   patched = pm_read(ram, base + faces[0].offset + 4) & 1u;
+   if (patched && owner != key)
+      return;
+
+   /* All faces must match in the same form before writing any of them.
+    * These are model data, never executable code. */
+   for (i = 0; i < count; i++)
+   {
+      uint32_t face = base + faces[i].offset;
+      if (pm_read(ram, face) != faces[i].corners
+            || pm_read(ram, face + 4) != (faces[i].order | patched)
+            || pm_read(ram, face + 12) != gt2_models[m].command
+            || (pm_read(ram, face + 16) & 0xFFFFu) != faces[i].uv)
+         return;
+   }
+   if (patched != (unsigned)on)
+      for (i = 0; i < count; i++)
+         pm_write(ram, base + faces[i].offset + 4, faces[i].order | (unsigned)on);
+   if (owner != (on ? key : 0))
+      pm_write(NULL, state, on ? key : 0);
+}
+
+/* Ownership follows the loaded model, even if the game reorders its
+ * pointers. Match all six addresses before changing any records. */
+static void pm_gt2_models(uint8_t *ram, uint32_t table, int on)
+{
+   uint32_t base[GT2_CARS], owner[GT2_CARS];
+   unsigned i, j;
+   int active = 0;
+
+   for (i = 0; i < GT2_CARS; i++)
+   {
+      owner[i] = pm_read(NULL, GT2_CAR_STATE + 4 * i);
+      if (owner[i])
+         active = 1;
+   }
+   if (!on && !active)
+      return;
+
+   for (i = 0; i < GT2_CARS; i++)
+   {
+      base[i] = pm_read(ram, table + 4 * i);
+      if (!active || !base[i] || (owner[i] & 0x80FFFFFFu) == base[i])
+         continue;
+      for (j = 0; j < GT2_CARS; j++)
+         if ((owner[j] & 0x80FFFFFFu) == base[i])
+         {
+            uint32_t swap = owner[i];
+            owner[i] = owner[j];
+            owner[j] = swap;
+            break;
+         }
+   }
+   for (i = 0; i < GT2_CARS; i++)
+   {
+      uint32_t state = GT2_CAR_STATE + 4 * i;
+      if (owner[i] != pm_read(NULL, state))
+         pm_write(NULL, state, owner[i]);
+      pm_gt2_model(ram, base[i], state, on);
+   }
+}
+
 /* Is from in this version's code, its first stretch or its second */
 static int pm_in_code(const patch_manager_patch_t *p, uint32_t from)
 {
@@ -2941,6 +3098,12 @@ int patch_manager_frame(uint8_t *ram,
             || pm_game->patches == scus94488_patches)
       {
          uint32_t table = pm_gt2_cars(ram);
+         if (p->state_address == GT2_CAR_STATE)
+         {
+            if (table && pm_mem)
+               pm_gt2_models(ram, table, v != NULL);
+            continue;
+         }
          if (!table)
          {
             changed |= pm_in[i];

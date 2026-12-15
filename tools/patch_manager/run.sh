@@ -95,7 +95,7 @@ done
 for serial in SCES-00867 SCES-10867 SCES-20867; do
    "$HOST" unit "$serial" || fail=1
 done
-# GT2 race overlay
+# GT2 race overlay and loaded car models
 for serial in SCUS-94455 SCUS-94488; do
    "$HOST" unit "$serial" || fail=1
 done
