@@ -109,6 +109,15 @@ RETRO_BEGIN_DECLS
  * the present only. Only with a disc that has patches. */
 #define PATCH_MANAGER_PICTURE_PHASE_PORT 0x1F802074u
 
+/* GT2 reports the left shift of the camera-space coordinates before
+ * projecting them. The original patch writes here, so keep this address
+ * for savestates. PICTURE_PHASE only reads it. */
+#define PATCH_MANAGER_GT2_ROAD_SHIFT_PORT 0x1F802074u
+#define PATCH_MANAGER_GT2_SCALED_RTPS 0x4A181BC1u
+
+void patch_manager_gt2_set_road_shift(uint32_t shift);
+uint32_t patch_manager_gt2_road_shift(void);
+
 /* A stretch of the disc into the console's RAM in one call, for a patch
  * that loads for the game instead of the drive. A patch's code writes
  * here the address of four words, in the console's RAM or in patch

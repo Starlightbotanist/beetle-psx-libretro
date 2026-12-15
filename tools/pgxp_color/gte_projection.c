@@ -7,6 +7,7 @@
 
 #include <libretro.h>
 #include "../../mednafen/psx/gte.h"
+#include "../../patch_manager/patch_manager.h"
 #include "../../pgxp/pgxp_gpu.h"
 #include "../../pgxp/pgxp_gte.h"
 #include "../../pgxp/pgxp_main.h"
@@ -48,6 +49,28 @@ static OGLVertex project(uint32_t op, uint32_t mode, uint32_t *word)
    PGXP_WriteCB(ReadMem(0x10000), 0);
    PGXP_GetVertex(0, word, &vertex, 0, 0);
    return vertex;
+}
+
+/* A shifted GT2 corner keeps the console's screen position and SZ.
+ * Only the tagged projection supplies a smaller perspective weight. */
+static int gt2_projection(uint32_t mode)
+{
+   extern uint32_t pgxp_test_road_shift;
+   uint32_t word, tagged_word;
+   OGLVertex plain, tagged;
+
+   pgxp_test_road_shift = 3;
+   plain = project(0x4A180001u, mode, &word);
+   tagged = project(PATCH_MANAGER_GT2_SCALED_RTPS, mode, &tagged_word);
+   pgxp_test_road_shift = 0;
+   if (word != tagged_word || GTE_ReadDR(19) != 256 ||
+         !plain.valid_w || !tagged.valid_w || plain.w != 256.f ||
+         tagged.w != 32.f || plain.x != tagged.x || plain.y != tagged.y)
+   {
+      fprintf(stderr, "GT2 subdivision changed position, SZ or perspective weight incorrectly\n");
+      return 1;
+   }
+   return 0;
 }
 
 static void configure_fractional(unsigned h, uint32_t translation)
@@ -411,6 +434,8 @@ int main(void)
          failed = 1;
       }
    }
+   failed |= gt2_projection(0);
+   failed |= gt2_projection(PGXP_MODE_PATCH);
    failed |= fractional_projection(0);
    failed |= fractional_projection(PGXP_MODE_CPU);
    failed |= fractional_projection(PGXP_DEPTH_BUFFER);

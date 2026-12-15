@@ -1278,7 +1278,7 @@ static INLINE float pgxp_screen_h_div_sz(int64_t acc, float precise_z)
    return pgxp_precise_h_div_sz(precise_z);
 }
 
-static INLINE void TransformXY(int64_t h_div_sz, int64_t z_acc)
+static INLINE void TransformXY(int64_t h_div_sz, int64_t z_acc, uint32_t instr)
 {
 
    /* Widescreen-hack horizontal aspect scale, as Q16 fixed point
@@ -1372,9 +1372,7 @@ static INLINE void TransformXY(int64_t h_div_sz, int64_t z_acc)
       precise_x = float_max(-0x400, float_min(precise_x, 0x3ff));
       precise_y = float_max(-0x400, float_min(precise_y, 0x3ff));
 
-      if (!(PGXP_GetModes() & PGXP_MODE_PATCH))
-         PGXP_pushSXYZ2f(precise_x, precise_y, precise_z, value);
-      else
+      if (PGXP_GetModes() & PGXP_MODE_PATCH)
       {
          /* Past the depth SZ3 holds, the shadow above is where the vertex
           * truly is, but the console drew it with its depth clamped to
@@ -1390,12 +1388,25 @@ static INLINE void TransformXY(int64_t h_div_sz, int64_t z_acc)
             precise_y = float_max(-0x400, float_min(
                      fofy + ((float)IR2 * clamp_h_div_sz), 0x3ff));
          }
+      }
+
+      /* GT2 scales all three coordinates for the GTE. Undo it only for
+       * the perspective weight, after projecting at the game's scale. */
+      if (instr == PATCH_MANAGER_GT2_SCALED_RTPS
+            && PGXP_texture_correction_enabled())
+      {
+         uint32_t shift = patch_manager_gt2_road_shift();
+         if (shift && shift <= 15)
+            precise_z /= (float)(1u << shift);
+      }
+
+      if (PGXP_GetModes() & PGXP_MODE_PATCH)
+      {
          /* The register's shadow is the picture's vertex too: a store
           * of the register carries it to the polygon it is a corner of */
-         PGXP_pushSXYZ2f(precise_x, precise_y,
-               PGXP_PictureVertex(value, precise_x, precise_y, precise_z),
-               value);
+         precise_z = PGXP_PictureVertex(value, precise_x, precise_y, precise_z);
       }
+      PGXP_pushSXYZ2f(precise_x, precise_y, precise_z, value);
    }
 }
 
@@ -1415,7 +1426,7 @@ static int32_t RTPS(uint32_t instr)
  MultiplyMatrixByVector_PT(Matrices_Rot, 0, CRVectors_T, sf, lm, &precise_z_acc);
  h_div_sz = Divide(H, Z_FIFO(3));
 
- TransformXY(h_div_sz, precise_z_acc);
+ TransformXY(h_div_sz, precise_z_acc, instr);
  TransformDQ(h_div_sz);
 
  return(15);
@@ -1434,7 +1445,7 @@ static int32_t RTPT(uint32_t instr)
   MultiplyMatrixByVector_PT(Matrices_Rot, i, CRVectors_T, sf, lm, &precise_z_acc);
   h_div_sz = Divide(H, Z_FIFO(3));
 
-  TransformXY(h_div_sz, precise_z_acc);
+  TransformXY(h_div_sz, precise_z_acc, 0);
 
   if(i == 2)
    TransformDQ(h_div_sz);

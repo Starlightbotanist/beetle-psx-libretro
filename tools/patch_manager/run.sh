@@ -95,9 +95,14 @@ done
 for serial in SCES-00867 SCES-10867 SCES-20867; do
    "$HOST" unit "$serial" || fail=1
 done
-# patch memory, which is the same for every game with patches
+# GT2 race overlay
+for serial in SCUS-94455 SCUS-94488; do
+   "$HOST" unit "$serial" || fail=1
+done
+# Mapped patch memory and private state
 for dynarec in disabled execute; do
    (cd "$WORK" && ${RUN:-} "$HOST" pmem "$CORE" SCUS-94300 $dynarec) || fail=1
+   (cd "$WORK" && ${RUN:-} "$HOST" pmem "$CORE" SCUS-94455 $dynarec) || fail=1
    (cd "$WORK" && ${RUN:-} "$HOST" pmem-pgxp "$CORE" SCUS-94300 $dynarec) || fail=1
    (cd "$WORK" && ${RUN:-} "$HOST" stray "$CORE" SCUS-94300 $dynarec) || fail=1
 done

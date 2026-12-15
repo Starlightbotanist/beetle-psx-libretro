@@ -656,6 +656,67 @@ static void geometry_perspective_test(uint8_t *ram,
    patch_manager_set_game(NULL);
 }
 
+static void gt2_race(uint8_t *ram, int retail, int ready)
+{
+   wr32(ram, 0x80010000u, 0x27BDFFE0u);
+   wr32(ram, 0x80018B04u, retail ? 0x248469D0u : 0x24846C30u);
+   wr32(ram, retail ? 0x801C69D8u : 0x801C6C38u, ready ? 0x80018B00u : 0);
+}
+
+/* The race decompresses in place. Check its callback as well as the
+ * instructions themselves, including a command with the same high half. */
+static void gt2_test(uint8_t *ram, const patch_manager_game_t *game, int retail)
+{
+   const patch_manager_patch_t *p = game->patches;
+   uint32_t site = p->writes[2].address;
+
+   check(game->private_state, "GT2 keeps its state off the console's bus");
+
+   memset(ram, 0, RAM_SIZE);
+   memset(unit_pmem, 0, PATCH_MANAGER_MEM_SIZE);
+   patch_manager_set_game(game);
+   patch_manager_select(0, p->values[0].value);
+   plant(ram, p);
+   gt2_race(ram, !retail, 1);
+   check(!frame(ram) && !written_calls, "GT2 rejects another build's overlay");
+   gt2_race(ram, retail, 0);
+   check(!frame(ram) && !written_calls, "GT2 waits for the draw callback");
+   gt2_race(ram, retail, 1);
+   wr32(ram, site, 0x4A180030u);
+   check(!frame(ram) && !written_calls, "GT2 rejects a different projection");
+   patch_manager_select(0, NULL);
+   check(!frame(ram) && !written_calls, "GT2 off leaves an RTPT alone");
+   plant(ram, p);
+   patch_manager_select(0, p->values[0].value);
+   check(frame(ram) && sites_are(ram, p, 1), "GT2 installs both subdividers");
+   patch_manager_gt2_set_road_shift(3);
+   patch_manager_select(0, p->values[1].value);
+   frame(ram);
+   check(patch_manager_gt2_road_shift() == 3, "switching mode keeps a pending shift");
+   gt2_race(ram, retail, 0);
+   frame(ram);
+   check(!patch_manager_gt2_road_shift() && sites_are(ram, p, 1),
+         "unavailable overlay leaves code alone and stops reporting the shift");
+   gt2_race(ram, retail, 1);
+   frame(ram);
+   check(patch_manager_gt2_road_shift() == 3, "the saved shift resumes with its overlay");
+   if (!retail)
+   {
+      /* A state from the original A-Spec patch, between the shift and
+       * the projection. Only the first four routines were patched. */
+      unsigned i;
+      for (i = 20; i < p->num_writes; i++)
+         wr32(ram, p->writes[i].address, p->writes[i].original);
+      frame(ram);
+      check(sites_are(ram, p, 1) && patch_manager_gt2_road_shift() == 3,
+            "upgrading the original GT2 patch keeps a pending shift");
+   }
+   patch_manager_gt2_set_road_shift(16);
+   check(!patch_manager_gt2_road_shift(), "an invalid shift clears the old one");
+   patch_manager_select(0, NULL);
+   check(frame(ram) && sites_are(ram, p, 0), "GT2 off restores both subdividers");
+}
+
 static int unit_game(const patch_manager_game_t *game, const char *serial);
 
 /* A serial's games: the one found, and each other executable on a disc of
@@ -1038,6 +1099,9 @@ static int unit_game(const patch_manager_game_t *game, const char *serial)
                      | PATCH_MANAGER_ON_WITH_RESIDENT))
                acted_on = 1;
 
+      if (!strcmp(serial, "SCUS-94455") || !strcmp(serial, "SCUS-94488"))
+         gt2_test(ram, game, !strcmp(serial, "SCUS-94455"));
+
       /* the table itself */
       check(p->num_values
             && (p->num_writes || p->num_shared || p->num_groups
@@ -1095,6 +1159,7 @@ static int unit_game(const patch_manager_game_t *game, const char *serial)
       /* Geometry Correction: the setting is the game's, and off is none */
       if (p->values[0].geometry)
       {
+         patch_manager_set_game(game);
          for (i = 0; i < p->num_values; i++)
          {
             patch_manager_select(n, p->values[i].value);
@@ -1251,6 +1316,9 @@ static int unit_game(const patch_manager_game_t *game, const char *serial)
          frame(ram);
          check(!written_calls, "memory that is not the game's is left alone");
 
+         if (!strcmp(serial, "SCUS-94455") || !strcmp(serial, "SCUS-94488"))
+            gt2_race(ram, !strcmp(serial, "SCUS-94455"), 1);
+
          /* all but one word the game's: nothing */
          plant(ram, p);
          wr32(ram, p->writes[p->num_writes - 1].address, 0x12345678u);
@@ -1406,7 +1474,8 @@ static int unit_game(const patch_manager_game_t *game, const char *serial)
           * changes an instruction's immediate alone holds another
           * immediate. This version goes in, and off takes it out */
          for (i = 0; i < p->num_writes; i++)
-            if ((p->writes[i].value & 0xFFFF0000u)
+            if ((p->writes[i].value & 0xFE000000u) != 0x4A000000u
+                  && (p->writes[i].value & 0xFFFF0000u)
                   == (p->writes[i].original & 0xFFFF0000u)
                   && p->writes[i].value != p->writes[i].original)
                break;

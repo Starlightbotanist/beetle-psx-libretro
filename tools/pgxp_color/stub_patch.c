@@ -3,6 +3,16 @@
 #include <boolean.h>
 #include "../../mednafen/psx/psx_mem.h"
 
+#include "../../patch_manager/patch_manager.h"
+
+/* Only the tagged projection test supplies a subdivision shift. */
+uint32_t pgxp_test_road_shift;
+
+uint32_t patch_manager_gt2_road_shift(void)
+{
+   return pgxp_test_road_shift;
+}
+
 uint32_t patch_manager_widescreen_scale;
 float patch_manager_widescreen_aspect;
 const uint32_t *patch_manager_widescreen_word;

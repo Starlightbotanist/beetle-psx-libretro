@@ -1825,7 +1825,101 @@ static const patch_manager_patch_t lane_patches[] = {
    }
 };
 
+/* Each flat or Gouraud triangle or quad subdivider has three RTPS
+ * sites, for clipped original corners, the new center and new edges.
+ * Its shift test uses $a1 (LZCR - 17); the other entry never writes
+ * LZCR and must record zero. Both entries have a spare delay slot.
+ * The base register at each of those sites holds 0x1F800000. */
+#define GT2_ROAD_SHIFT_STATE PATCH_MANAGER_MEM_BASE
+#define GT2_ROAD_SHIFT(address, base, source) {address, \
+      0xAC000000u | ((base) << 21) | ((source) << 16) | \
+      (PATCH_MANAGER_GT2_ROAD_SHIFT_PORT & 0xFFFFu), 0u}
+#define GT2_ROAD_RTPS(address) {address, PATCH_MANAGER_GT2_SCALED_RTPS, 0x4A180001u}
+static const patch_manager_write_t gt2_road_writes[] = {
+   /* Flat triangles ($t4). */
+   GT2_ROAD_SHIFT(0x800246E0u, 12u, 5u),
+   GT2_ROAD_SHIFT(0x80024780u, 12u, 0u),
+   GT2_ROAD_RTPS(0x80024804u),
+   GT2_ROAD_RTPS(0x800248ECu),
+   GT2_ROAD_RTPS(0x80024978u),
+   /* Flat quads ($t6). */
+   GT2_ROAD_SHIFT(0x80025040u, 14u, 5u),
+   GT2_ROAD_SHIFT(0x800250FCu, 14u, 0u),
+   GT2_ROAD_RTPS(0x8002517Cu),
+   GT2_ROAD_RTPS(0x800252BCu),
+   GT2_ROAD_RTPS(0x80025380u),
+   /* Gouraud triangles ($t5). */
+   GT2_ROAD_SHIFT(0x8002599Cu, 13u, 5u),
+   GT2_ROAD_SHIFT(0x80025A4Cu, 13u, 0u),
+   GT2_ROAD_RTPS(0x80025AF0u),
+   GT2_ROAD_RTPS(0x80025C2Cu),
+   GT2_ROAD_RTPS(0x80025CB8u),
+   /* Gouraud quads ($t6). */
+   GT2_ROAD_SHIFT(0x800263D8u, 14u, 5u),
+   GT2_ROAD_SHIFT(0x80026494u, 14u, 0u),
+   GT2_ROAD_RTPS(0x80026540u),
+   GT2_ROAD_RTPS(0x80026714u),
+   GT2_ROAD_RTPS(0x800267D8u),
+
+   /* The second subdivision path also mixes original and scaled corners. */
+   /* Flat triangles. */
+   GT2_ROAD_SHIFT(0x8001D390u, 12u, 5u),
+   GT2_ROAD_SHIFT(0x8001D430u, 12u, 0u),
+   GT2_ROAD_RTPS(0x8001D4B4u),
+   GT2_ROAD_RTPS(0x8001D59Cu),
+   GT2_ROAD_RTPS(0x8001D628u),
+   /* Flat quads. */
+   GT2_ROAD_SHIFT(0x8001DCD8u, 14u, 5u),
+   GT2_ROAD_SHIFT(0x8001DD88u, 14u, 0u),
+   GT2_ROAD_RTPS(0x8001DE08u),
+   GT2_ROAD_RTPS(0x8001DF48u),
+   GT2_ROAD_RTPS(0x8001E00Cu),
+   /* Gouraud triangles. */
+   GT2_ROAD_SHIFT(0x8001E604u, 13u, 5u),
+   GT2_ROAD_SHIFT(0x8001E6B4u, 13u, 0u),
+   GT2_ROAD_RTPS(0x8001E758u),
+   GT2_ROAD_RTPS(0x8001E894u),
+   GT2_ROAD_RTPS(0x8001E920u),
+   /* Gouraud quads. */
+   GT2_ROAD_SHIFT(0x8001F028u, 14u, 5u),
+   GT2_ROAD_SHIFT(0x8001F0D8u, 14u, 0u),
+   GT2_ROAD_RTPS(0x8001F184u),
+   GT2_ROAD_RTPS(0x8001F358u),
+   GT2_ROAD_RTPS(0x8001F41Cu)
+};
+#undef GT2_ROAD_RTPS
+#undef GT2_ROAD_SHIFT
+
+/* Keep "enabled" for the original Project A-Spec option. */
+static const patch_manager_value_t gt2_geometry_values[] = {
+   {"internal", "ON (Internal)", 0, 0, 0, 0, 0, 0, 0,
+      PATCH_MANAGER_GEOMETRY_INTERNAL},
+   {"enabled", "ON (PGXP)", 0, 0, 0, 0, 0, 0, 0, PATCH_MANAGER_GEOMETRY_PGXP}
+};
+
+#define GT2_PATCHES(geometry_key) \
+   { \
+      geometry_key, "Geometry Correction", \
+      "Corrects perspective across subdivided track surfaces. Internal " \
+      "uses the game's projected vertices and sets PGXP's options aside. " \
+      "PGXP uses your PGXP settings.", \
+      gt2_geometry_values, gt2_road_writes, \
+      NULL, 0, GT2_ROAD_SHIFT_STATE, 0, NULL, 0, 0, 1, \
+      COUNT(gt2_geometry_values), COUNT(gt2_road_writes), \
+      NULL, 0, 0, PATCH_MANAGER_STATE_KEPT \
+   }
+
+static const patch_manager_patch_t scus94455_patches[] = {
+   GT2_PATCHES(BEETLE_OPT(patch_scus94455_geometry))
+};
+static const patch_manager_patch_t scus94488_patches[] = {
+   GT2_PATCHES(BEETLE_OPT(patch_scus94488_road_depth))
+};
+#undef GT2_PATCHES
+
 static const patch_manager_game_t patch_manager_games[] = {
+   {"SCUS-94455", scus94455_patches, COUNT(scus94455_patches), NULL, 0, 0, 1},
+   {"SCUS-94488", scus94488_patches, COUNT(scus94488_patches), NULL, 0, 0, 1},
    {"SCUS-94300", scus94300_patches, COUNT(scus94300_patches)},
    {"SCES-00001", sces00001_patches, COUNT(sces00001_patches)},
    {"SLPS-00001", slps00001_patches, COUNT(slps00001_patches)},
@@ -2464,6 +2558,38 @@ static void pm_write(uint8_t *ram, uint32_t address, uint32_t value)
    p[3]       = (uint8_t)(value >> 24);
 }
 
+static int pm_gt2_road_depth_active(void)
+{
+   return pm_game && pm_in[0] && pm_mem
+      && pm_game->patches[0].writes == gt2_road_writes;
+}
+
+void patch_manager_gt2_set_road_shift(uint32_t shift)
+{
+   if (pm_gt2_road_depth_active())
+      pm_write(NULL, GT2_ROAD_SHIFT_STATE, shift <= 15 ? shift : 0);
+}
+
+uint32_t patch_manager_gt2_road_shift(void)
+{
+   return pm_gt2_road_depth_active() ? pm_read(NULL, GT2_ROAD_SHIFT_STATE) : 0;
+}
+
+/* GT2 decompresses its race overlay in place. Even all the original
+ * instruction words can match before it has finished copying from them.
+ * Check the race entry, the build's initializer and its live draw callback
+ * before using the corresponding table of loaded car models. */
+static uint32_t pm_gt2_cars(const uint8_t *ram)
+{
+   if (pm_read(ram, 0x80010000u) != 0x27BDFFE0u)
+      return 0;
+   if (pm_game->patches == scus94455_patches)
+      return pm_read(ram, 0x80018B04u) == 0x248469D0u
+         && pm_read(ram, 0x801C69D8u) == 0x80018B00u ? 0x800A92A4u : 0;
+   return pm_read(ram, 0x80018B04u) == 0x24846C30u
+      && pm_read(ram, 0x801C6C38u) == 0x80018B00u ? 0x800A9504u : 0;
+}
+
 /* Is from in this version's code, its first stretch or its second */
 static int pm_in_code(const patch_manager_patch_t *p, uint32_t from)
 {
@@ -2527,7 +2653,9 @@ static int pm_is_old_value(const patch_manager_patch_t *p, uint32_t value,
 static int pm_is_old_constant(uint32_t value, uint32_t original,
       uint32_t word)
 {
-   return (value & 0xFFFF0000u) == (original & 0xFFFF0000u)
+   /* A GTE command's low bits select its operation, not an immediate. */
+   return (value & 0xFE000000u) != 0x4A000000u
+      && (value & 0xFFFF0000u) == (original & 0xFFFF0000u)
       && (word & 0xFFFF0000u) == (value & 0xFFFF0000u);
 }
 
@@ -2808,6 +2936,18 @@ int patch_manager_frame(uint8_t *ram,
    {
       const patch_manager_patch_t *p = &pm_game->patches[i];
       const patch_manager_value_t *v = pm_value(i);
+
+      if (pm_game->patches == scus94455_patches
+            || pm_game->patches == scus94488_patches)
+      {
+         uint32_t table = pm_gt2_cars(ram);
+         if (!table)
+         {
+            changed |= pm_in[i];
+            pm_in[i] = 0;
+            continue;
+         }
+      }
 
       pm_gone(ram, p, code_written);
       if (!v)
